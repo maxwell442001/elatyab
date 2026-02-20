@@ -15,7 +15,9 @@ const normalizeProduct = (p) => {
     image_url: p.image_url || (p.images && p.images[0]) || p.image,
     images: p.images || [p.image_url || p.image].filter(Boolean),
     price: parseFloat(p.price || 0),
-    unit: p.unit || 'كيلو'
+    unit: p.unit || 'كيلو',
+    bts_points: p.bts_points || 0,
+    bts_enabled: p.bts_enabled || false
   };
 };
 
@@ -204,6 +206,29 @@ export const walletService = {
   PROFIT_MULTIPLIER: 1.5, // 50% Profit Bonus
   getWallet: async (userId) => {
     try {
+      // Try to get from new wallet table first (has game points)
+      const { data: newWallet, error: newError } = await supabase
+        .from('wallet')
+        .select('*')
+        .eq('user_id', userId)
+        .single();
+
+      if (newWallet && !newError) {
+        return { 
+          success: true, 
+          data: {
+            id: newWallet.id || '',
+            user_id: newWallet.user_id,
+            total_points: newWallet.total_points || 0,
+            points_balance: newWallet.total_points || 0, // Alias for compatibility
+            balance: newWallet.balance || 0,
+            created_at: newWallet.created_at,
+            updated_at: newWallet.updated_at
+          } 
+        };
+      }
+
+      // Fallback to old wallets table
       const { data, error } = await supabase
         .from('wallets')
         .select('*')
@@ -211,17 +236,35 @@ export const walletService = {
         .single();
 
       if (error && error.code === 'PGRST116') {
-        const { data: newWallet, error: createError } = await supabase
-          .from('wallets')
-          .insert([{ user_id: userId, balance: 0, points_balance: 0 }])
+        const { data: createdWallet, error: createError } = await supabase
+          .from('wallet')
+          .insert([{ user_id: userId, total_points: 0, balance: 0 }])
           .select()
           .single();
         if (createError) throw createError;
-        return { success: true, data: newWallet };
+        return { 
+          success: true, 
+          data: {
+            id: createdWallet.id || '',
+            user_id: createdWallet.user_id,
+            total_points: 0,
+            points_balance: 0,
+            balance: 0,
+            created_at: createdWallet.created_at,
+            updated_at: createdWallet.updated_at
+          } 
+        };
       }
 
       if (error) throw error;
-      return { success: true, data };
+      return { 
+        success: true, 
+        data: {
+          ...data,
+          total_points: data?.total_points || data?.points_balance || 0,
+          points_balance: data?.points_balance || data?.total_points || 0
+        }
+      };
     } catch (e) {
       console.error("Wallet error:", e);
       return { success: false, error: e.message };
@@ -391,6 +434,132 @@ export const walletService = {
 
       return { success: !error, data: data || [] };
     } catch (e) { return { success: true, data: [] }; }
+  },
+  // Award reward points based on purchase amount (1 point per 10 SAR)
+  awardRewardPoints: async (userId, orderAmount, orderId) => {
+    try {
+      const rewardPoints = Math.floor(orderAmount / 10); // 1 point per 10 SAR
+      if (rewardPoints <= 0) return { success: true, pointsAwarded: 0 };
+
+      // Get wallet first
+      const walletRes = await walletService.getWallet(userId);
+      if (!walletRes.success) throw new Error('Failed to get wallet');
+      
+      const wallet = walletRes.data;
+      const newBalance = (wallet.total_points || 0) + rewardPoints;
+
+      // Update new wallet table (from SQL)
+      const { error: updateError } = await supabase
+        .from('wallet')
+        .update({ 
+          total_points: newBalance,
+          updated_at: new Date()
+        })
+        .eq('user_id', userId);
+
+      if (updateError) throw updateError;
+
+      // Record transaction
+      await supabase
+        .from('points_transactions')
+        .insert([{
+          user_id: userId,
+          points: rewardPoints,
+          description: `Reward points from order #${orderId}`,
+          transaction_type: 'purchase_reward'
+        }]);
+
+      return { success: true, pointsAwarded: rewardPoints, newBalance };
+    } catch (e) {
+      console.error("Reward points error:", e);
+      return { success: false, error: e.message, pointsAwarded: 0 };
+    }
+  },
+
+  // Convert points to balance (1 point = 0.01 EGP)
+  convertPointsToBalance: async (userId, pointsToConvert) => {
+    try {
+      // Validate minimum points
+      if (!pointsToConvert || pointsToConvert < 100) {
+        return { 
+          success: false, 
+          error: 'Minimum 100 points required for conversion' 
+        };
+      }
+
+      console.log(`[Points Conversion] Starting conversion: userId=${userId}, points=${pointsToConvert}`);
+
+      // Call the SQL RPC function
+      const { data, error } = await supabase
+        .rpc('convert_points_to_balance', {
+          p_user_id: userId,
+          p_points_to_convert: pointsToConvert
+        });
+
+      console.log('[Points Conversion] RPC Response:', { data, error });
+
+      if (error) {
+        console.error('Points conversion RPC error:', error);
+        return { 
+          success: false, 
+          error: error.message || 'Failed to convert points',
+          hint: error.hint
+        };
+      }
+
+      if (!data) {
+        console.error('Points conversion: No data returned');
+        return { 
+          success: false, 
+          error: 'No data returned from conversion'
+        };
+      }
+
+      if (data.success === false) {
+        console.error('Points conversion failed:', data.error);
+        return { 
+          success: false, 
+          error: data.error || 'Conversion failed'
+        };
+      }
+
+      console.log('[Points Conversion] Success:', data);
+      return {
+        success: true,
+        points_converted: data.points_converted,
+        amount_received: data.amount_received,
+        new_balance: data.new_balance,
+        new_points: data.new_points
+      };
+    } catch (e) {
+      console.error('Points conversion error:', e);
+      return { 
+        success: false, 
+        error: e.message || 'An error occurred during conversion'
+      };
+    }
+  },
+
+  // Get points conversion history
+  getConversionHistory: async (userId, limit = 10) => {
+    try {
+      const { data, error } = await supabase
+        .from('point_conversions')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error) {
+        console.error('Get conversion history error:', error);
+        return { success: false, data: [] };
+      }
+
+      return { success: true, data: data || [] };
+    } catch (e) {
+      console.error('Conversion history error:', e);
+      return { success: false, data: [] };
+    }
   }
 };
 
@@ -447,10 +616,70 @@ export const orderService = {
         console.warn('⚠️ Could not send email notification:', emailError);
       }
 
+      // 4. Award reward points based on order total (1 point per 10 SAR)
+      if (orderData.total_amount && orderData.user_id) {
+        const rewardRes = await walletService.awardRewardPoints(
+          orderData.user_id, 
+          orderData.total_amount, 
+          order.order_number
+        );
+        if (rewardRes.success && rewardRes.pointsAwarded > 0) {
+          console.log(`✅ Awarded ${rewardRes.pointsAwarded} reward points for order ${order.order_number}`);
+        }
+      }
+
       return { success: true, data: order };
     } catch (error) {
       console.error('Error creating order:', error);
       return { success: false, error: error.message };
     }
+  },
+  
+  // Get pending orders for a user
+  getPendingOrders: async (userId) => {
+    try {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('*, items:order_items(*)')
+        .eq('user_id', userId)
+        .in('status', ['pending', 'processing', 'packed'])
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      if (error) {
+        console.error('Get pending orders error:', error);
+        return { success: false, data: [] };
+      }
+
+      return { success: true, data: data || [] };
+    } catch (e) {
+      console.error('Pending orders error:', e);
+      return { success: false, data: [] };
+    }
+  },
+
+  // Get completed orders (purchases) for a user
+  getCompletedOrders: async (userId, limit = 10) => {
+    try {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('*, items:order_items(*)')
+        .eq('user_id', userId)
+        .eq('status', 'completed')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error) {
+        console.error('Get completed orders error:', error);
+        return { success: false, data: [] };
+      }
+
+      return { success: true, data: data || [] };
+    } catch (e) {
+      console.error('Completed orders error:', e);
+      return { success: false, data: [] };
+    }
   }
 };
+
+

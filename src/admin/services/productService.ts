@@ -37,11 +37,17 @@ export async function createAdminProduct(payload: any) {
         subtitle_ar: payload.subtitle_ar || null, // New field
         image_url: payload.image_url || null,
         category_id: payload.category_id,
+        bts_points: payload.bts_points ? parseInt(payload.bts_points) : 0,
+        bts_enabled: payload.bts_enabled ? true : false,
     };
 
     // Only add optional fields if they are present in the payload
-    if (payload.stock_quantity !== undefined) cleanData.stock_quantity = parseInt(payload.stock_quantity);
-    if (payload.discount_percentage !== undefined) cleanData.discount_percentage = parseInt(payload.discount_percentage);
+    if (payload.stock_quantity !== undefined && payload.stock_quantity !== '') {
+        cleanData.stock_quantity = parseInt(payload.stock_quantity);
+    }
+    if (payload.discount_percentage !== undefined && payload.discount_percentage !== '') {
+        cleanData.discount_percentage = parseInt(payload.discount_percentage);
+    }
 
     const { data, error } = await supabase
         .from(TABLE)
@@ -63,8 +69,17 @@ export async function updateAdminProduct(id: string, payload: any) {
         description_en: payload.description_en || null,
         subtitle_ar: payload.subtitle_ar || null, // New field
         image_url: payload.image_url || null,
-        category_id: payload.category_id
+        category_id: payload.category_id,
+        bts_points: payload.bts_points ? parseInt(payload.bts_points) : 0,
+        bts_enabled: payload.bts_enabled ? true : false,
     };
+
+    if (payload.stock_quantity !== undefined && payload.stock_quantity !== '') {
+        cleanData.stock_quantity = parseInt(payload.stock_quantity);
+    }
+    if (payload.discount_percentage !== undefined && payload.discount_percentage !== '') {
+        cleanData.discount_percentage = parseInt(payload.discount_percentage);
+    }
 
     const { data, error } = await supabase
         .from(TABLE)

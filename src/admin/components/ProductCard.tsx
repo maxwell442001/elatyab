@@ -263,6 +263,26 @@ const ProductCard: React.FC<ProductCardProps> = ({
                         </span>
                     </div>
                 )}
+
+                {/* BTS Points */}
+                {product.bts_enabled && product.bts_points > 0 && (
+                    <div style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        background: 'rgba(219, 106, 40, 0.1)',
+                        border: '1px solid rgba(219, 106, 40, 0.3)',
+                        borderRadius: 10, marginTop: 8,
+                    }}>
+                        <span style={{ fontSize: 12, color: 'rgba(219, 106, 40, 0.6)', fontFamily: 'Tajawal, sans-serif', fontWeight: 600 }}>🎁 نقاط الطيب</span>
+                        <span style={{
+                            fontSize: 14, fontWeight: 900,
+                            color: '#db6a28',
+                            fontFamily: 'Tajawal, sans-serif',
+                        }}>
+                            +{product.bts_points}
+                        </span>
+                    </div>
+                )}
             </div>
 
             {/* ── Bottom accent line ── */}

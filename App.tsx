@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -22,11 +22,23 @@ import NotificationBell from './components/NotificationBell';
 import { AppProvider, useAppContext } from './contexts/AppContext';
 import { CompleteAppProviders, ProtectedRoute } from './src/supabase/context-providers';
 
+// Component to handle scroll to top on route changes
+const ScrollToTop: React.FC = () => {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  return null;
+};
+
 const App: React.FC = () => {
   return (
     <CompleteAppProviders>
       <AppProvider>
         <Router>
+          <ScrollToTop />
           <MainApp />
         </Router>
       </AppProvider>

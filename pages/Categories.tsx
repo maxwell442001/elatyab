@@ -77,8 +77,11 @@ function CategoryItemCard({ category, onClick, count = 0, isVisible, delay = 0 }
 function ExpandableProductCard({ item, accent = "#003e31", onAddToCart, cartItem, isExpanded, onToggle, setCart, setTotalPoints }: any) {
   const [pop, setPop] = useState(false);
   const hasInCart = !!cartItem;
-  const basePts = item.points || Math.round((item.price || 0) * 10);
-  const points = Math.round(basePts * walletService.PROFIT_MULTIPLIER);
+  
+  // استخدم فقط BTS points من لوحة التحكم، بدون حساب تلقائي
+  const points = item.bts_enabled && item.bts_points > 0 
+    ? item.bts_points 
+    : 0;
 
   function handleAdd(e: any) {
     e.stopPropagation();
@@ -337,14 +340,18 @@ export default function CategoriesPage({ cart, setCart }: any) {
       return [...prev, { ...item, qty: 1 }];
     });
 
-    // Points logic with Profit
-    const basePts = item.points || Math.round((item.price || 0) * 10);
-    const pts = Math.round(basePts * walletService.PROFIT_MULTIPLIER);
-    setTotalPoints((prev: number) => prev + pts);
+    // استخدم فقط BTS points من لوحة التحكم
+    const pts = item.bts_enabled && item.bts_points > 0 
+      ? item.bts_points 
+      : 0;
+    
+    if (pts > 0) {
+      setTotalPoints((prev: number) => prev + pts);
 
-    // Save points to DB
-    if (user?.id) {
-      walletService.addPoints(user.id, pts, `Loyalty Profit for ${item.name_ar}`);
+      // Save points to DB
+      if (user?.id) {
+        walletService.addPoints(user.id, pts, `Loyalty Profit for ${item.name_ar}`);
+      }
     }
 
     toast.success(`تمت إضافة ${item.name_ar} للسلة`);

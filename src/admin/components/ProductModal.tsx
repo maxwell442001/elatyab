@@ -23,6 +23,8 @@ const EMPTY = {
     image_url: '',
     category_id: '',
     stock_quantity: '',
+    bts_points: '',
+    bts_enabled: false,
 };
 
 const ProductModal: React.FC<ProductModalProps> = ({ open, onClose, onSave, initial, accent = '#4ade80', categories }) => {
@@ -35,7 +37,15 @@ const ProductModal: React.FC<ProductModalProps> = ({ open, onClose, onSave, init
 
     useEffect(() => {
         if (initial) {
-            setForm({ ...EMPTY, ...initial });
+            // ضع قيم افتراضية للحقول الجديدة إذا كانت غير موجودة
+            const safeInitial = {
+                ...EMPTY,
+                ...initial,
+                bts_points: initial.bts_points || '',
+                bts_enabled: initial.bts_enabled ?? false,
+                stock_quantity: initial.stock_quantity ?? ''
+            };
+            setForm(safeInitial);
         } else {
             setForm({ ...EMPTY, category_id: categories[0]?.id || '', stock_quantity: '' });
         }
@@ -69,7 +79,27 @@ const ProductModal: React.FC<ProductModalProps> = ({ open, onClose, onSave, init
         setSaving(true);
         setError('');
         try {
-            await onSave({ ...form, price: parseFloat(form.price as string) });
+            const payload: any = { 
+                ...form, 
+                price: parseFloat(form.price as string)
+            };
+            
+            // Handle BTS points
+            if (form.bts_enabled && form.bts_points) {
+                const btsValue = parseInt(form.bts_points as string);
+                payload.bts_points = isNaN(btsValue) ? 0 : btsValue;
+                payload.bts_enabled = true;
+            } else {
+                payload.bts_points = 0;
+                payload.bts_enabled = false;
+            }
+            
+            // Clean up empty values
+            if (!payload.stock_quantity || payload.stock_quantity === '') {
+                delete payload.stock_quantity;
+            }
+            
+            await onSave(payload);
             onClose();
         } catch (err: any) {
             setError(err.message);
@@ -157,6 +187,33 @@ const ProductModal: React.FC<ProductModalProps> = ({ open, onClose, onSave, init
                                     <input type="file" onChange={handleImageUpload} style={{ display: 'none' }} />
                                 </label>
                             </div>
+                        </div>
+
+                        <div style={{ gridColumn: '1/-1', padding: '16px', background: 'rgba(219, 106, 40, 0.08)', borderRadius: 10, border: '1px solid rgba(219, 106, 40, 0.2)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                                <label style={{ ...labelStyle, marginBottom: 0 }}>🎁 تفعيل نقاط الطيب (BTS)</label>
+                                <input 
+                                    type="checkbox" 
+                                    checked={form.bts_enabled} 
+                                    onChange={e => set('bts_enabled', e.target.checked)}
+                                    style={{ width: 18, height: 18, cursor: 'pointer' }}
+                                />
+                            </div>
+                            {form.bts_enabled && (
+                                <div>
+                                    <label style={labelStyle}>عدد نقاط الطيب</label>
+                                    <input 
+                                        style={inputStyle} 
+                                        type="number" 
+                                        value={form.bts_points} 
+                                        onChange={e => set('bts_points', e.target.value)}
+                                        placeholder="مثلاً: 10"
+                                    />
+                                    <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', marginTop: 8 }}>
+                                        ✓ سيحصل المشتري على {form.bts_points || 0} نقطة طيب عند شراء هذا المنتج
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     </div>
 

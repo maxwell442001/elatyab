@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import {
   ShoppingBag, RefreshCw, Plus, Minus, Smartphone,
   Banknote, ShieldCheck, ChevronLeft, Loader2,
-  CheckCircle2, Mail
+  CheckCircle2, Mail, X
 } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext';
 import { useNavigate } from 'react-router-dom';
 import { paymobService } from '../src/services/paymob';
+import { walletService } from '../src/supabase/supabase-service';
 import orderEmailService from '../src/services/orderEmailService';
 import toast from 'react-hot-toast';
 
@@ -24,11 +25,20 @@ const OrdersScreen: React.FC<{
   const [loading, setLoading] = useState(false);
   const [walletPhone, setWalletPhone] = useState('');
   const [emailSending, setEmailSending] = useState(false);
+  const [cancelingOrderId, setCancelingOrderId] = useState<string | null>(null);
+  const [cancelConfirm, setCancelConfirm] = useState(false);
 
   const navigate = useNavigate();
 
   const cartCount = cart.reduce((s, i) => s + (i.qty || 0), 0);
   const cartTotal = cart.reduce((s, i) => s + (i.price || 0) * (i.qty || 0), 0);
+  const cartBtsPoints = cart.reduce((s, i) => {
+    // إذا كان المنتج معه نقاط بتس مفعلة، اجمعها مع الكمية
+    if (i.bts_enabled && i.bts_points) {
+      return s + (i.bts_points * (i.qty || 1));
+    }
+    return s;
+  }, 0);
   const deliveryFee = 5;
   const grandTotal = cartTotal + deliveryFee;
 
@@ -79,6 +89,27 @@ const OrdersScreen: React.FC<{
     }
   };
 
+  // ── Cancel order handler ──────────────────────────────────────────────────
+  const handleCancelOrder = async (orderId: string) => {
+    if (!setOrderHistory) return;
+
+    try {
+      setOrderHistory((prev: any[]) =>
+        prev.map(order =>
+          order.id === orderId
+            ? { ...order, status: 'cancelled', updatedAt: new Date() }
+            : order
+        )
+      );
+
+      toast.success('تم إلغاء الطلب بنجاح');
+      setCancelingOrderId(null);
+      setCancelConfirm(false);
+    } catch (err: any) {
+      toast.error('خطأ: ' + err.message);
+    }
+  };
+
   // ── Main checkout handler ─────────────────────────────────────────────────
   const handleCheckout = async () => {
     if (cart.length === 0) return;
@@ -88,11 +119,11 @@ const OrdersScreen: React.FC<{
     setOrderNum(newId);
 
     if (pMethod === 'cash') {
-      processOrderLocally(newId);
+      await processOrderLocally(newId);
       // Send email to admin
       await notifyAdmin(newId);
     } else {
-      processOrderLocally(newId, true);
+      await processOrderLocally(newId, true);
       await notifyAdmin(newId);
 
       setLoading(true);
@@ -117,7 +148,10 @@ const OrdersScreen: React.FC<{
     }
   };
 
-  const processOrderLocally = (id: string, isRedirect = false) => {
+  const processOrderLocally = async (id: string, isRedirect = false) => {
+    const rewardPoints = cartBtsPoints; // استخدم فقط النقاط من لوحة التحكم
+    
+    // Save order to local state
     if (setOrderHistory) {
       setOrderHistory((prev: any[]) => [
         ...prev,
@@ -126,13 +160,36 @@ const OrdersScreen: React.FC<{
           date: new Date().toLocaleDateString('ar-EG'),
           items: [...cart],
           total: grandTotal,
-          pts: Math.round(cart.reduce((s, i) => s + (i.price || 0) * (i.qty || 0), 0) * 1.5),
+          pts: rewardPoints,
           status: 'pending',
           updatedAt: new Date(),
           paymentMethod: pMethod,
         },
       ]);
     }
+
+    // Save reward points to Supabase (only if user is logged in)
+    if (user?.id && rewardPoints > 0) {
+      try {
+        const res = await walletService.awardRewardPoints(user.id, cartTotal, id);
+        if (res.success) {
+          console.log(`✅ Awarded ${res.pointsAwarded} reward points for order ${id}`);
+          // Update UI with new balance
+          if (res.newBalance !== undefined && setTotalPoints) {
+            setTotalPoints(res.newBalance);
+          }
+          toast.success(
+            language === 'ar'
+              ? `🎉 ربحت ${res.pointsAwarded} نقطة مكافأة من الشراء!`
+              : `🎉 You earned ${res.pointsAwarded} reward points from this purchase!`,
+            { duration: 4000 }
+          );
+        }
+      } catch (error) {
+        console.error('Error awarding reward points:', error);
+      }
+    }
+
     if (!isRedirect) {
       setIsSuccess(true);
     }
@@ -149,6 +206,7 @@ const OrdersScreen: React.FC<{
     preparing: { label: 'جاري التحضير', color: '#3B82F6', rank: 1 },
     shipping: { label: 'قيد التوصيل', color: '#8B5CF6', rank: 2 },
     delivered: { label: 'تم التوصيل', color: '#22c55e', rank: 3 },
+    cancelled: { label: 'ملغى', color: '#ef4444', rank: -1 },
   };
 
   const timelineSteps = [
@@ -306,7 +364,7 @@ const OrdersScreen: React.FC<{
               <span style={{ color: '#db6a28', fontSize: 13, fontWeight: 800 }}>
                 {language === 'ar' ? 'سوف تربح' : 'You will earn'} ({t.btsAwards})
               </span>
-              <span style={{ color: '#db6a28', fontWeight: 900 }}>+{(cartTotal * 1.5).toFixed(0)} {language === 'ar' ? 'نقطة أطيب' : 'Atyab pts'}</span>
+              <span style={{ color: '#db6a28', fontWeight: 900 }}>+{cartBtsPoints} {language === 'ar' ? 'نقطة أطيب' : 'Atyab pts'}</span>
             </div>
             <div style={{ height: 1, background: '#222', margin: '15px 0' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -346,23 +404,88 @@ const OrdersScreen: React.FC<{
           <h2 style={{ fontSize: 18, fontWeight: 800, marginBottom: 20 }}>طلباتك السابقة</h2>
           {orderHistory.map(order => (
             <div key={order.id} style={{ background: '#111', borderRadius: 20, padding: 15, marginBottom: 15 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 800 }}>#{order.id}</span>
                 <span style={{ color: statusMap[order.status]?.color || '#fff', fontSize: 12, fontWeight: 800 }}>
                   {statusMap[order.status]?.label || 'قيد الانتظار'}
                 </span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, alignItems: 'center' }}>
                 <span style={{ color: '#555', fontSize: 12 }}>{order.date}</span>
-                <button
-                  onClick={() => setTrackingOrder(order)}
-                  style={{ background: '#22c55e22', color: '#22c55e', border: 'none', borderRadius: 8, padding: '4px 12px', fontSize: 11, fontWeight: 800 }}
-                >
-                  تتبع الطلب
-                </button>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    onClick={() => setTrackingOrder(order)}
+                    style={{ background: '#22c55e22', color: '#22c55e', border: 'none', borderRadius: 8, padding: '4px 12px', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    تتبع الطلب
+                  </button>
+                  {/* Cancel button - only for pending orders */}
+                  {order.status === 'pending' && (
+                    <button
+                      onClick={() => {
+                        setCancelingOrderId(order.id);
+                        setCancelConfirm(false);
+                      }}
+                      style={{ background: '#ef444422', color: '#ef4444', border: 'none', borderRadius: 8, padding: '4px 12px', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+                    >
+                      إلغاء الطلب
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* CANCEL CONFIRMATION MODAL */}
+      {cancelingOrderId && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.9)', zIndex: 2500, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setCancelingOrderId(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: '#111', borderRadius: 24, padding: 30, width: '100%', maxWidth: 380, border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+              <div style={{ width: 50, height: 50, background: '#ef444422', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={28} color="#ef4444" />
+              </div>
+              <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0 }}>إلغاء الطلب</h3>
+            </div>
+
+            <p style={{ color: '#999', fontSize: 14, lineHeight: 1.6, marginBottom: 20 }}>
+              هل أنت متأكد من رغبتك في إلغاء هذا الطلب؟ لا يمكن التراجع عن هذا الإجراء.
+            </p>
+
+            <div style={{ background: '#0a0a0a', borderRadius: 16, padding: 12, marginBottom: 20, border: '1px solid #222' }}>
+              <div style={{ fontSize: 12, color: '#666', marginBottom: 8 }}>رقم الطلب</div>
+              <div style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>{cancelingOrderId}</div>
+            </div>
+
+            {!cancelConfirm ? (
+              <button
+                onClick={() => setCancelConfirm(true)}
+                style={{ width: '100%', padding: 14, background: '#ef4444', color: '#fff', border: 'none', borderRadius: 12, fontWeight: 800, cursor: 'pointer', marginBottom: 10 }}
+              >
+                نعم، أريد إلغاء الطلب
+              </button>
+            ) : (
+              <div>
+                <p style={{ color: '#ef4444', fontSize: 12, marginBottom: 15, textAlign: 'center', fontWeight: 800 }}>
+                  ⚠️ آخر تأكيد: هذا سيؤدي لإلغاء الطلب نهائياً
+                </p>
+                <button
+                  onClick={() => handleCancelOrder(cancelingOrderId)}
+                  style={{ width: '100%', padding: 14, background: '#ef4444', color: '#fff', border: 'none', borderRadius: 12, fontWeight: 800, cursor: 'pointer', marginBottom: 10 }}
+                >
+                  تأكيد الإلغاء النهائي
+                </button>
+              </div>
+            )}
+
+            <button
+              onClick={() => setCancelingOrderId(null)}
+              style={{ width: '100%', padding: 14, background: 'rgba(255,255,255,0.05)', color: '#fff', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, fontWeight: 800, cursor: 'pointer' }}
+            >
+              العودة
+            </button>
+          </div>
         </div>
       )}
 
